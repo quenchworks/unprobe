@@ -21,14 +21,14 @@ func TestCause(t *testing.T) {
 	start := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, probe, msg string
-		ran              time.Duration // the killed run; 0: it has not ended yet
+		ran              time.Duration // the killed run; 0: the pod no longer knows it
 		startup          bool
 		want             Cause
 	}{
 		{"refused at the first chance", Liveness, refused, 12 * time.Second, false, SlowStart},
 		{"refused after it had answered", Liveness, refused, 40 * time.Second, false, Failing},
 		{"refused after its startup probe passed", Liveness, refused, 12 * time.Second, true, Failing},
-		{"refused, still stopping", Liveness, refused, 0, false, Unknown},
+		{"refused, run forgotten", Liveness, refused, 0, false, Unknown},
 		{"startup probe gave up", Startup, refused, 60 * time.Second, true, SlowStart},
 		{"exec timed out", Liveness, execSlow, 12 * time.Second, false, SlowAnswer},
 		{"http timed out", Liveness, httpSlow, 90 * time.Second, false, SlowAnswer},
@@ -69,5 +69,30 @@ func TestCause(t *testing.T) {
 				t.Errorf("got %q, kills %d, restarts %d, message %q; want %q", f.Cause, f.Kills, f.Restarts, f.Message, tc.want)
 			}
 		})
+	}
+}
+
+// Between the kill and the end of the container the pod still calls that run running.
+func TestRunStart(t *testing.T) {
+	at := func(s int) metav1.Time { return metav1.NewTime(time.Date(2026, 12, 29, 12, 0, s, 0, time.UTC)) }
+	ended := func(from, to int) *corev1.ContainerStateTerminated {
+		return &corev1.ContainerStateTerminated{StartedAt: at(from), FinishedAt: at(to)}
+	}
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: at(20)}}
+	for _, tc := range []struct {
+		name  string
+		kill  int
+		st    corev1.ContainerStatus
+		start int // -1: not known
+	}{
+		{"still stopping", 32, corev1.ContainerStatus{State: running, LastTerminationState: corev1.ContainerState{Terminated: ended(0, 14)}}, 20},
+		{"ended, not restarted yet", 12, corev1.ContainerStatus{State: corev1.ContainerState{Terminated: ended(0, 14)}}, 0},
+		{"restarted in the second of the kill", 20, corev1.ContainerStatus{State: running, LastTerminationState: corev1.ContainerState{Terminated: ended(8, 20)}}, 8},
+		{"another run ended since", 5, corev1.ContainerStatus{State: running, LastTerminationState: corev1.ContainerState{Terminated: ended(10, 19)}}, -1},
+	} {
+		got, known := runStart(at(tc.kill).Time, tc.st)
+		if known != (tc.start >= 0) || known && !got.Equal(at(tc.start).Time) {
+			t.Errorf("%s: got %v, %v", tc.name, got, known)
+		}
 	}
 }

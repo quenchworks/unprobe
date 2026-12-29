@@ -144,12 +144,26 @@ func cause(c corev1.Container, probe, msg string, kill time.Time, st corev1.Cont
 // that run had passed. The first check runs less than one period after initialDelaySeconds, and a refused check
 // takes no time, so the kill comes before delay + failureThreshold periods. One passed check moves it past that.
 func neverAnswered(c corev1.Container, kill time.Time, st corev1.ContainerStatus) (never, known bool) {
-	t := st.LastTerminationState.Terminated
-	// events carry whole seconds, so allow one on each side
-	if t == nil || c.LivenessProbe == nil || kill.Before(t.StartedAt.Add(-time.Second)) || kill.After(t.FinishedAt.Add(time.Second)) {
-		return false, false // still stopping, or the last run ended some other way
+	start, known := runStart(kill, st)
+	if !known || c.LivenessProbe == nil {
+		return false, false
 	}
-	return kill.Sub(t.StartedAt.Time) <= Allowance(c.LivenessProbe)+time.Second, true
+	return kill.Sub(start) <= Allowance(c.LivenessProbe)+time.Second, true
+}
+
+// runStart is when the run that ended with this kill had started. A container that is still stopping counts as
+// running, so all three places are asked, the finished ones first: a new run may start in the second of the kill.
+func runStart(kill time.Time, st corev1.ContainerStatus) (time.Time, bool) {
+	for _, t := range []*corev1.ContainerStateTerminated{st.LastTerminationState.Terminated, st.State.Terminated} {
+		// events carry whole seconds, so allow one on each side
+		if t != nil && !kill.Before(t.StartedAt.Add(-time.Second)) && !kill.After(t.FinishedAt.Add(time.Second)) {
+			return t.StartedAt.Time, true
+		}
+	}
+	if r := st.State.Running; r != nil && !kill.Before(r.StartedAt.Time) {
+		return r.StartedAt.Time, true
+	}
+	return time.Time{}, false // the pod no longer remembers that run
 }
 
 // Allowance is how long a container may stay silent after its start before p kills it.

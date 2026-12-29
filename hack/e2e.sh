@@ -22,7 +22,6 @@ for _ in $(seq 1 60); do
   [[ $n -ge 5 ]] && break
   sleep 5
 done
-sleep 5 # let the last killed container end
 out=$(bin/unprobe top -n "$ns")
 echo "$out"
 row() { grep -qE "^$ns +$1-[a-z0-9]+-[a-z0-9]+ +app +liveness +[0-9]+ +[0-9a-z]+ +$2" <<<"$out" || bad "top on $1: want $2"; }
