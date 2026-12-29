@@ -19,19 +19,24 @@ A lab with three Deployments: one that starts answering after 40 s, one whose ch
 
 So `kubectl get pod` shows a crash, and only the events, kept for an hour by default, name the probe.
 
-## Data, with no DaemonSet
+## Data: pods and events only
 
-As in unevict: one operator reads events, pods, and each kubelet through the API server's node proxy
-(`/metrics/probes`, and `/metrics/cadvisor` for CPU throttling). No node agent, no host mounts.
+The first plan read each kubelet's `/metrics/probes` through the node proxy, as unevict does. It is not needed.
+`prober_probe_total` would tell whether a container had ever passed its check, but the time of the kill says it too:
+a check that never passed kills before `initialDelaySeconds + failureThreshold * periodSeconds`, and one passed check
+moves the kill past that. So unprobe needs neither a node agent nor `nodes/proxy`, a right that reaches far beyond
+metrics.
+
+The kubelet sends an object 25 events and then one every five minutes, so a crash loop soon hides its own kills. The
+operator therefore remembers a finding while the pod exists and its container goes on restarting.
 
 ## Causes
 
 | Cause | How it is recognised | Opt-in fix |
 |---|---|---|
-| slow start | killed before the first liveness success of that start, with no startupProbe | add a startupProbe with the liveness check and a longer allowance |
+| slow start | refused, at the first chance of that start, with no startupProbe; or the startupProbe gave up the same way | add a startupProbe with the liveness check and a longer allowance, or lengthen the one there is |
 | slow answer | the failures say the check timed out | raise `timeoutSeconds` |
-| slow answer under CPU throttling | the same, and the container was throttled in the window | raise `timeoutSeconds`, and name the CPU limit (unthrottle's subject) |
-| failing | an HTTP status, or refused after it had answered | none: the probe may be right. Report only |
+| failing | an error answer, or refused after it had answered | none: the probe may be right. Report only |
 
 The last row is the important one. A liveness probe that restarts a broken container is doing its job, so
 unprobe never touches a probe whose failures are not about time.
@@ -50,6 +55,6 @@ never makes one stricter, and never changes a readiness probe.
 
 ## Checks before 1.0
 
-- kind e2e with the three Deployments above plus one that answers 500 after a while: each cause is named
-  right, the opt-in fix stops the restarts of the first two, and the last one is never changed.
+- kind e2e with five Deployments: each cause is named right, the opt-in fix stops the restarts of the two slow
+  ones, the two broken ones are never changed, and one without the opt-in only gets a proposal.
 - unit tests on the event messages above.

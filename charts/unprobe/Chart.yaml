@@ -1,0 +1,13 @@
+apiVersion: v2
+name: unprobe
+description: Find containers that Kubernetes restarts because of their own liveness probe, report why per workload, and give the probe more time where you opt in.
+type: application
+version: 0.1.0
+appVersion: "dev"
+home: https://github.com/quenchworks/unprobe
+sources: [https://github.com/quenchworks/unprobe]
+keywords: [liveness, startup, probe, restart, operator]
+dependencies:
+  - name: quench-common
+    version: 0.0.16
+    repository: oci://ghcr.io/quenchworks/charts

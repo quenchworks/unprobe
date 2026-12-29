@@ -1,0 +1,85 @@
+# Five apps for unprobe's e2e. slow-start and slow-answer opt in, so unprobe must give their probes more time and the
+# restarts must stop. broken opts in too, and must never be changed. watcher does not opt in: only a proposal.
+apiVersion: v1
+kind: Namespace
+metadata: {name: unprobe-e2e}
+---
+# listens after 40 s; its liveness probe gives up after 15 s, on every start
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slow-start, namespace: unprobe-e2e, annotations: {unprobe.quench-works.com/widen: "true"}}
+spec:
+  selector: {matchLabels: {app: slow-start}}
+  template:
+    metadata: {labels: {app: slow-start}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sh, -c, "sleep 40; mkdir /tmp/w; echo ok > /tmp/w/index.html; exec httpd -f -p 8080 -h /tmp/w"]
+          livenessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5, failureThreshold: 3}
+---
+# healthy, but its check takes 2 s and may take 1 s
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slow-answer, namespace: unprobe-e2e, annotations: {unprobe.quench-works.com/widen: "true"}}
+spec:
+  selector: {matchLabels: {app: slow-answer}}
+  template:
+    metadata: {labels: {app: slow-answer}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sh, -c, "sleep 3600"]
+          livenessProbe: {exec: {command: [sh, -c, "sleep 2"]}, periodSeconds: 5, timeoutSeconds: 1, failureThreshold: 3}
+---
+# answers for 25 s, then its page is gone and every check gets a 404: the probe is right
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: broken, namespace: unprobe-e2e, annotations: {unprobe.quench-works.com/widen: "true"}}
+spec:
+  selector: {matchLabels: {app: broken}}
+  template:
+    metadata: {labels: {app: broken}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sh, -c, "mkdir /tmp/w; echo ok > /tmp/w/index.html; (sleep 25; rm /tmp/w/index.html) & exec httpd -f -p 8080 -h /tmp/w"]
+          livenessProbe: {httpGet: {path: /index.html, port: 8080}, periodSeconds: 5, failureThreshold: 3}
+---
+# answers for 25 s, then nobody listens any more while the container runs on: refused, but not a slow start
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: stopped, namespace: unprobe-e2e, annotations: {unprobe.quench-works.com/widen: "true"}}
+spec:
+  selector: {matchLabels: {app: stopped}}
+  template:
+    metadata: {labels: {app: stopped}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sh, -c, "mkdir /tmp/w; echo ok > /tmp/w/index.html; timeout 25 httpd -f -p 8080 -h /tmp/w; sleep 3600"]
+          livenessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5, failureThreshold: 3}
+---
+# slow-answer without the opt-in
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: watcher, namespace: unprobe-e2e}
+spec:
+  selector: {matchLabels: {app: watcher}}
+  template:
+    metadata: {labels: {app: watcher}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sh, -c, "sleep 3600"]
+          livenessProbe: {exec: {command: [sh, -c, "sleep 2"]}, periodSeconds: 5, timeoutSeconds: 1, failureThreshold: 3}
